@@ -3876,7 +3876,7 @@ html[data-ds-theme-source="dark"] .h3-toggle.on { background: color-mix(in srgb,
     }
 
     return {
-      inject: ['slots'],
+      inject: ['slots', 'sidebarRightTabs'],
       apply(ctx) {
         const localeService = ctx.get?.('locale')
         if (localeService?.getLocale) {

@@ -621,19 +621,38 @@ function serveResolvedFile(req, res, resolved) {
 }
 
 function openWithDefaultApp(file, log) {
-  const resolved = path.resolve(String(file || ''))
-  if (!fs.existsSync(resolved)) throw new MinimaxError('文件不存在。', { code: 'FILE_NOT_FOUND' })
-  const platform = process.platform
-  const command = platform === 'win32' ? 'explorer.exe' : platform === 'darwin' ? 'open' : 'xdg-open'
-  const args = [resolved]
-  try {
-    const child = spawn(command, args, { detached: true, stdio: 'ignore', windowsHide: true })
-    child.on('error', (error) => log('open failed', error))
-    child.unref()
-    return { ok: true, path: resolved }
-  } catch (error) {
-    throw new MinimaxError(`无法打开文件：${error instanceof Error ? error.message : String(error)}`, { code: 'OPEN_FAILED' })
-  }
+  return new Promise((resolve, reject) => {
+    const resolved = path.resolve(String(file || ''))
+    if (!fs.existsSync(resolved)) {
+      reject(new MinimaxError('文件不存在。', { code: 'FILE_NOT_FOUND' }))
+      return
+    }
+    const platform = process.platform
+    const command = platform === 'win32' ? 'rundll32.exe' : platform === 'darwin' ? 'open' : 'xdg-open'
+    const args = platform === 'win32'
+      ? ['url.dll,FileProtocolHandler', resolved]
+      : [resolved]
+    let child
+    let settled = false
+    try {
+      child = spawn(command, args, { detached: true, stdio: 'ignore' })
+    } catch (error) {
+      reject(new MinimaxError(`无法打开文件：${error instanceof Error ? error.message : String(error)}`, { code: 'OPEN_FAILED' }))
+      return
+    }
+    child.once('error', (error) => {
+      if (settled) return
+      settled = true
+      log('open failed', error)
+      reject(new MinimaxError(`无法打开文件：${error.message}`, { code: 'OPEN_FAILED' }))
+    })
+    child.once('spawn', () => {
+      if (settled) return
+      settled = true
+      child.unref()
+      resolve({ ok: true, path: resolved })
+    })
+  })
 }
 
 export function createRouteHandler(host, { origin }) {
@@ -766,7 +785,7 @@ export function createRouteHandler(host, { origin }) {
           if (!roots.some((root) => resolved === root || resolved.startsWith(root + path.sep))) {
             return json(res, 403, { ok: false, error: '只能打开插件数据目录内的文件' })
           }
-          return json(res, 200, openWithDefaultApp(resolved, (...values) => console.warn('[minimax-h3]', ...values)))
+          return json(res, 200, await openWithDefaultApp(resolved, (...values) => console.warn('[minimax-h3]', ...values)))
         }
         if (action === 'open-folder') {
           const file = String(body.path || '')
@@ -776,7 +795,7 @@ export function createRouteHandler(host, { origin }) {
           if (!roots.some((root) => folder === root || folder.startsWith(root + path.sep))) {
             return json(res, 403, { ok: false, error: '只能打开插件数据目录内的文件所在文件夹' })
           }
-          return json(res, 200, openWithDefaultApp(folder, (...values) => console.warn('[minimax-h3]', ...values)))
+          return json(res, 200, await openWithDefaultApp(folder, (...values) => console.warn('[minimax-h3]', ...values)))
         }
         if (action === 'status' || action === 'download') {
           const task = await media.refresh(sessionId, String(body.taskId || ''), action === 'download' ? 'download' : 'query')
