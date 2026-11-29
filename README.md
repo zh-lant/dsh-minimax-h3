@@ -28,7 +28,12 @@ right-sidebar tab, and exposes six agent tools for the same tasks.
 ## Limits and data
 
 - Image requests are synchronous and non-idempotent; they are never retried
-  automatically, because a retry can be billed again.
+  automatically, because a retry can be billed again. The plugin creates the
+  History row before the request finishes, so the task is visible as generating
+  while the background request runs.
+- Running image and video tasks refresh their state in History; running videos
+  also query MiniMax every seven seconds, show elapsed time and the last check,
+  and stop auto-checking after 30 minutes.
 - Video submission and download are separate; a failed download can be retried
   without submitting the generation again.
 - Balances and prices are local estimates, not MiniMax's platform statement; an

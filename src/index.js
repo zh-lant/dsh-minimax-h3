@@ -734,8 +734,8 @@ export function createRouteHandler(host, { origin }) {
       if (pathname === `${ROUTE_PREFIX}/generate`) {
         const kind = String(body.kind || '')
         let task
-        if (kind === 'image') task = await media.generateImage(body, { sessionId })
-        else if (kind === 'edit') task = await media.editImage(body, { sessionId })
+        if (kind === 'image') task = media.view(media.startImageGeneration(body, { sessionId }))
+        else if (kind === 'edit') task = media.view(media.startImageEdit(body, { sessionId }))
         else if (kind === 'video') task = media.view(await media.submitVideo(body, { sessionId }))
         else return json(res, 400, { ok: false, error: 'kind 只能是 image / edit / video' })
         return json(res, 200, { ok: true, task })

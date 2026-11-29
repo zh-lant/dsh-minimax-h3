@@ -313,6 +313,8 @@ tree = render(ui.TaskRow, {
 assert.ok(text(tree).includes('已等待'), 'running card shows elapsed time')
 assert.ok(text(tree).includes('最近查询'), 'running card shows last check')
 assert.ok(buttonByText(tree, '取回结果'), 'running card keeps manual fetch')
+assert.ok(text(tree).includes('视频'), 'history task kind is localized')
+assert.ok(nodes(tree, (node) => node.props?.role === 'progressbar').length, 'running card uses an indeterminate progressbar')
 
 tree = render(ui.TaskRow, {
   sessionId: 's',
@@ -380,6 +382,22 @@ assert.ok(nodes(tree, (node) => String(node.props?.className || '').includes('h3
 // ------------------------------------------------------------------ TaskPanel
 
 let newClicked = 0
+const historyTasks = [
+  { ...baseTask, id: 'image-history-1', kind: 'image', status: 'saved', model: 'MiniMax-H3-Image', prompt: 'image history', files: [], provider: { status: 'succeeded' }, error: null },
+  { ...baseTask, id: 'video-history-1', kind: 'video', status: 'saved', model: 'MiniMax-H3', prompt: 'video history', files: [], provider: { status: 'succeeded' }, error: null },
+  { ...baseTask, id: 'enhance-history-1', kind: 'enhance', status: 'succeeded', model: 'MiniMax-H3', prompt: 'enhance history', files: [], provider: { status: 'succeeded' }, error: null },
+]
+tree = render(ui.TaskPanel, { sessionId: 's', data: { tasks: historyTasks, balance: null }, onNew: () => { newClicked += 1 }, inputActions: {} })
+assert.ok(buttonByText(tree, '提示词'), 'history exposes a prompt filter')
+assert.ok(text(buttonByText(tree, '全部')).includes('2'), 'All excludes prompt-enhancement records')
+click(buttonByText(tree, '提示词'))
+tree = render(ui.TaskPanel, { sessionId: 's', data: { tasks: historyTasks, balance: null }, onNew: () => { newClicked += 1 }, inputActions: {} })
+assert.ok(text(tree).includes('提示词增强'), 'prompt filter shows localized enhancement tasks')
+assert.ok(!text(tree).includes('image history'), 'prompt filter hides media tasks')
+click(buttonByText(tree, '更多'))
+tree = render(ui.TaskPanel, { sessionId: 's', data: { tasks: historyTasks, balance: null }, onNew: () => { newClicked += 1 }, inputActions: {} })
+assert.ok(nodes(tree, (node) => node.props?.role === 'menu' && text(node).includes('删除')).length, 'prompt More menu includes Delete')
+
 tree = render(ui.TaskPanel, { sessionId: 's', data: { tasks: [], balance: null }, onNew: () => { newClicked += 1 }, inputActions: {} })
 assert.ok(text(tree).includes('还没有任务'), 'empty history renders empty state')
 const newButton = buttonByText(tree, '去新建')

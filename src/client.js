@@ -2135,6 +2135,13 @@ window.__ModuleLoader__.load({
       return table[status] || status || L('未知', 'Unknown')
     }
 
+    function kindLabel(kind) {
+      if (kind === 'image') return L('图片', 'Image')
+      if (kind === 'video') return L('视频', 'Video')
+      if (kind === 'enhance') return L('提示词增强', 'Prompt')
+      return kind || L('任务', 'Task')
+    }
+
     function statusTone(status) {
       if (['saved', 'succeeded', 'partial'].includes(status)) return 'ok'
       if (['failed', 'submission-unknown', 'download-failed'].includes(status)) return 'bad'
@@ -2288,7 +2295,6 @@ window.__ModuleLoader__.load({
       })
       const [busy, setBusy] = useState(false)
       const [optimizing, setOptimizing] = useState(false)
-      const [confirmVideo, setConfirmVideo] = useState(false)
       const [imageExample, setImageExample] = useState(0)
       const [videoExample, setVideoExample] = useState(0)
       const [notice, setNotice] = useState('')
@@ -2341,7 +2347,6 @@ window.__ModuleLoader__.load({
       }
       function patchVideo(values) {
         setVideo((current) => ({ ...current, ...values }))
-        if (confirmVideo) setConfirmVideo(false)
       }
 
       async function submitImage() {
@@ -2350,7 +2355,7 @@ window.__ModuleLoader__.load({
         setBusy(true)
         setNotice('')
         try {
-          const result = await apiPost('/generate', {
+          await apiPost('/generate', {
             kind: imageMode === 'edit' ? 'edit' : 'image',
             sessionId,
             prompt: imagePrompt,
@@ -2363,7 +2368,7 @@ window.__ModuleLoader__.load({
             ...(imageMode === 'edit' ? { images: image.refs } : {}),
           })
           await hub.refresh(sessionId, true)
-          setNotice(L(`已生成 ${result.task?.files?.length ?? 0} 张`, `Generated ${result.task?.files?.length ?? 0} image(s)`))
+          setNotice(L('图片任务已提交，生成中', 'Image task submitted'))
           onCreated?.()
         } catch (error) {
           setNotice(error.message)
@@ -2442,7 +2447,6 @@ window.__ModuleLoader__.load({
               active: kind === 'image',
               onClick: () => {
                 setKind('image')
-                setConfirmVideo(false)
               },
             }),
             e(TypeCard, {
@@ -2450,7 +2454,6 @@ window.__ModuleLoader__.load({
               active: kind === 'video',
               onClick: () => {
                 setKind('video')
-                setConfirmVideo(false)
               },
             }),
           ),
@@ -2678,17 +2681,7 @@ window.__ModuleLoader__.load({
             {
               primary: true,
               disabled: busy || optimizing,
-              onClick: kind === 'image'
-                ? submitImage
-                : confirmVideo
-                  ? () => {
-                      setConfirmVideo(false)
-                      submitVideo()
-                    }
-                  : () => {
-                      setConfirmVideo(true)
-                      setNotice(L(`预计 ¥${videoCost.toFixed(2)}，再点一次确认提交。`, `Estimated ¥${videoCost.toFixed(2)}; click again to confirm.`))
-                    },
+              onClick: kind === 'image' ? submitImage : submitVideo,
             },
             busy
               ? kind === 'image'
@@ -2696,9 +2689,7 @@ window.__ModuleLoader__.load({
                 : L('提交中…', 'Submitting…')
               : kind === 'image'
                 ? L('生成图片', 'Generate image')
-                : confirmVideo
-                  ? L(`确认生成 · ¥${videoCost.toFixed(2)}`, `Confirm · ¥${videoCost.toFixed(2)}`)
-                  : L('生成视频', 'Generate video'),
+                : L('生成视频', 'Generate video'),
           ),
         ),
       )
@@ -2888,17 +2879,22 @@ window.__ModuleLoader__.load({
         )
       }
       const tasks = data.tasks || []
+      const mediaTasks = tasks.filter((task) => task.kind === 'image' || task.kind === 'video')
+      const enhanceTasks = tasks.filter((task) => task.kind === 'enhance')
+      const failedCount = tasks.filter((task) => ['failed', 'submission-unknown', 'download-failed'].includes(task.status)).length
       const filtered = tasks.filter((task) => {
         if (filter === 'image') return task.kind === 'image'
         if (filter === 'video') return task.kind === 'video'
+        if (filter === 'prompt') return task.kind === 'enhance'
         if (filter === 'failed') return ['failed', 'submission-unknown', 'download-failed'].includes(task.status)
-        return true
+        return task.kind === 'image' || task.kind === 'video'
       })
       const filters = [
-        ['all', L('全部', 'All'), tasks.length],
+        ['all', L('全部', 'All'), mediaTasks.length],
         ['image', L('图片', 'Images'), tasks.filter((task) => task.kind === 'image').length],
         ['video', L('视频', 'Videos'), tasks.filter((task) => task.kind === 'video').length],
-        ['failed', L('失败', 'Failed'), tasks.filter((task) => ['failed', 'submission-unknown', 'download-failed'].includes(task.status)).length],
+        ['prompt', L('提示词', 'Prompts'), enhanceTasks.length],
+        ['failed', L('失败', 'Failed'), failedCount],
       ]
       const runningTasks = tasks.filter((task) => ['generating', 'queued', 'polling', 'downloading'].includes(task.status))
       const oldestRunning = runningTasks.reduce((oldest, task) => {
@@ -3002,7 +2998,7 @@ window.__ModuleLoader__.load({
           'div',
           { ref: dialogRef, className: 'h3-del-dialog', role: 'dialog', 'aria-modal': 'true', 'aria-label': L('确认删除任务', 'Confirm task deletion') },
           e('div', { className: 'h3-del-title' }, L('确认删除任务？', 'Delete this task?')),
-          e('div', { className: 'h3-del-text' }, L(`即将删除 ${task.kind} 任务 ${task.id}`, `About to delete ${task.kind} task ${task.id}`)),
+          e('div', { className: 'h3-del-text' }, L(`即将删除 ${kindLabel(task.kind)} 任务 ${task.id}`, `About to delete ${kindLabel(task.kind)} task ${task.id}`)),
           running ? e('div', { className: 'h3-del-warn' }, L('任务仍在运行，删除后结果将无法取回。', 'This task is still running; deleting it makes the result unrecoverable.')) : null,
           e(
             'label',
@@ -3211,7 +3207,7 @@ window.__ModuleLoader__.load({
         },
         L('删除', 'Delete'),
       )
-      if (failed) primaryActions.push(deleteAction)
+      if (failed && task.kind !== 'enhance') primaryActions.push(deleteAction)
       else moreActions.push(deleteAction)
       if (moreActions.length) {
         const toggleMore = () => {
@@ -3274,7 +3270,7 @@ window.__ModuleLoader__.load({
           e(
             'div',
             { className: 'h3-taskhead' },
-            e('span', { className: 'h3-taskkind' }, task.kind),
+            e('span', { className: 'h3-taskkind' }, kindLabel(task.kind)),
             e('span', { className: 'h3-taskmodel' }, task.model),
             e('span', { className: `h3-status ${statusTone(task.status)}` }, statusLabel(task.status)),
             timeText ? e('span', { className: 'h3-tasktime', title: createdAt }, timeText) : null,
@@ -3283,8 +3279,15 @@ window.__ModuleLoader__.load({
           running
             ? e(
                 'div',
-                { className: 'h3-progress' },
-                e('i', { style: typeof task.progress === 'number' ? { width: `${Math.max(4, Math.min(100, task.progress))}%` } : undefined }),
+                {
+                  className: 'h3-progress h3-progress-indeterminate',
+                  role: 'progressbar',
+                  'aria-label': statusLabel(task.status),
+                  'aria-valuetext': waitedMinutes < 1
+                    ? L(`${statusLabel(task.status)}，已等待不到 1 分钟`, `${statusLabel(task.status)}, waiting under 1 min`)
+                    : L(`${statusLabel(task.status)}，已等待 ${waitedMinutes} 分钟`, `${statusLabel(task.status)}, waiting ${waitedMinutes} min`),
+                },
+                e('i'),
               )
             : null,
           running
@@ -3525,11 +3528,11 @@ window.__ModuleLoader__.load({
 .h3-actions.end { justify-content: flex-end; }
 .h3-morewrap { position: relative; display: inline-flex; }
 .h3-morewrap .h3-menu { left: 0; right: auto; top: calc(100% + 4px); z-index: 20; }
-.h3-menu-fixed { position: fixed; z-index: 80; min-width: 170px; max-height: 280px; overflow: auto; }
 .h3-menu { position: absolute; z-index: 5; top: 100%; left: 0; margin-top: 4px; padding: 4px; border: 1px solid var(--dsw-alias-border-l2); border-radius: 7px; background: var(--dsw-alias-bg-overlay, var(--dsw-alias-bg-layer-1)); box-shadow: 0 6px 18px color-mix(in srgb, var(--dsw-alias-label-primary) 16%, transparent); display: flex; flex-direction: column; min-width: 130px; }
-.h3-menu button { text-align: left; border: 0; background: transparent; color: var(--dsw-alias-label-primary); color: color-mix(in srgb, var(--dsw-alias-label-primary) 85%, var(--dsw-alias-bg-base)); font-size: var(--h3-fs-2xs); padding: 5px 8px; border-radius: 5px; cursor: pointer; white-space: nowrap; }
+.h3-menu button { width: 100%; height: auto; box-sizing: border-box; display: flex; align-items: center; text-align: left; border: 0; background: transparent; color: var(--dsw-alias-label-primary); color: color-mix(in srgb, var(--dsw-alias-label-primary) 85%, var(--dsw-alias-bg-base)); font-size: var(--h3-fs-md); line-height: 1.4; padding: 6px 9px; border-radius: 5px; cursor: pointer; white-space: nowrap; }
 .h3-menu button:hover:not(:disabled) { background: var(--dsw-alias-bg-layer-2); }
 .h3-menu button:disabled { opacity: .45; cursor: default; }
+.h3-menu.h3-menu-fixed { position: fixed; z-index: 80; min-width: 180px; max-height: 280px; overflow: auto; margin-top: 0; }
 .h3-refs { margin-top: 8px; }
 .h3-ref-line { display: block; }
 .h3-ref-line.labelled { display: flex; align-items: center; gap: 16px; padding-left: 24px; }
@@ -3673,7 +3676,8 @@ window.__ModuleLoader__.load({
   outline-offset: 2px;
 }
 @media (prefers-reduced-motion: reduce) {
-  .h3-progress i, .h3-skeleton span { animation: none; }
+  .h3-progress i { animation: none; width: 100%; opacity: .35; }
+  .h3-skeleton span { animation: none; }
 }
 .h3-settings .h3-title { font-size: var(--h3-fs-2xl); }
 .h3-settings .h3-sub { font-size: var(--h3-fs-lg); }
@@ -3770,9 +3774,9 @@ window.__ModuleLoader__.load({
 .h3-status.run { color: var(--dsw-alias-brand-primary); background: color-mix(in srgb, var(--dsw-alias-brand-primary) 10%, transparent); }
 .h3-tasktime { font-size: var(--h3-fs-xs); color: var(--dsw-alias-label-secondary); }
 .h3-runmeta { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 2px 8px; margin-top: 3px; font-size: var(--h3-fs-xs); color: var(--dsw-alias-label-secondary); }
-.h3-progress { height: 4px; border-radius: 2px; background: var(--dsw-alias-bg-layer-2); overflow: hidden; margin-top: 8px; }
-.h3-progress i { display: block; height: 100%; width: 35%; border-radius: 2px; background: var(--dsw-alias-brand-primary); animation: h3pulse 1.1s ease-in-out infinite alternate; }
-@keyframes h3pulse { from { opacity: .4; } to { opacity: 1; } }
+.h3-progress { position: relative; height: 4px; border-radius: 2px; background: var(--dsw-alias-bg-layer-2); overflow: hidden; margin-top: 8px; }
+.h3-progress i { position: absolute; top: 0; bottom: 0; width: 38%; border-radius: 2px; background: var(--dsw-alias-brand-primary); animation: h3-slide 1.4s ease-in-out infinite; }
+
 .h3-skeleton { height: 108px; border: 1px solid var(--dsw-alias-border-l2); border-radius: 10px; background: var(--dsw-alias-bg-layer-1); padding: 12px; display: flex; flex-direction: column; gap: 9px; }
 .h3-skeleton span { display: block; height: 10px; width: 70%; border-radius: 4px; background: linear-gradient(90deg, var(--dsw-alias-bg-layer-2), var(--dsw-alias-bg-layer-1), var(--dsw-alias-bg-layer-2)); background-size: 200% 100%; animation: h3shimmer 1.2s linear infinite; }
 .h3-skeleton span:last-child { width: 45%; }

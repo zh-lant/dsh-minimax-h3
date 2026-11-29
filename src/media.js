@@ -491,6 +491,7 @@ export class MediaService {
   async generateImage(args, { sessionId, signal } = {}) {
     const built = this.buildImagePayload(args || {})
     const task = this.newTask(sessionId, 'image', {
+      status: 'generating',
       model: built.model,
       prompt: built.prompt,
       params: {
@@ -502,6 +503,29 @@ export class MediaService {
         predicted: built.predicted,
       },
     })
+    return this.runImageTask(task, built, { sessionId, signal })
+  }
+
+  startImageGeneration(args, { sessionId } = {}) {
+    const built = this.buildImagePayload(args || {})
+    const task = this.newTask(sessionId, 'image', {
+      status: 'generating',
+      model: built.model,
+      prompt: built.prompt,
+      params: {
+        aspectRatio: built.ratio,
+        area: built.area ?? null,
+        n: built.n,
+        format: built.format,
+        enhance: built.enhance,
+        predicted: built.predicted,
+      },
+    })
+    this.runImageTask(task, built, { sessionId }).catch(() => {})
+    return task
+  }
+
+  async runImageTask(task, built, { sessionId, signal } = {}) {
     const settings = this.settings()
     const timeoutMs = Math.max(IMAGE_TIMEOUT_MS, Number(settings.connection.timeoutMs) || 0)
     let payload
@@ -514,11 +538,11 @@ export class MediaService {
         signal,
         stage: 'image-submit',
       })
+      return await this.finishImages(task, payload, { model: built.model, requestedN: built.n, ratio: built.ratio, timeoutMs, signal })
     } catch (error) {
-      this.failTask(task, error)
+      if (task.status !== 'failed') this.failTask(task, error)
       throw error
     }
-    return this.finishImages(task, payload, { model: built.model, requestedN: built.n, ratio: built.ratio, timeoutMs, signal })
   }
 
   async editImage(args, { sessionId, signal } = {}) {
@@ -591,6 +615,84 @@ export class MediaService {
       throw error
     }
     return this.finishImages(task, payload, { model, requestedN: n, ratio, timeoutMs, signal })
+  }
+
+  startImageEdit(args, { sessionId } = {}) {
+    const settings = this.settings()
+    const model = ensureEnum(args.model ?? settings.models.image, IMAGE_MODELS, '图片模型', settings.models.image)
+    if (model === 'image-01') {
+      throw new MinimaxError('image-01 不支持图生图；选择 MiniMax-H3-Image 或 MiniMax-H3-Image-Highspeed。', {
+        code: 'MODEL_UNSUPPORTED',
+      })
+    }
+    const prompt = ensureString(args.prompt, 'prompt')
+    const rawRefs = Array.isArray(args.images)
+      ? args.images
+      : args.images === undefined
+        ? toArray(settings.image.references)
+        : [args.images]
+    if (rawRefs.length < 1 || rawRefs.length > 16) {
+      throw new MinimaxError('图生图需要 1–16 张参考图。', { code: 'BAD_INPUT' })
+    }
+    const ratio = ensureEnum(args.aspectRatio ?? args.aspect_ratio ?? settings.image.aspectRatio, RATIOS, '比例', settings.image.aspectRatio)
+    const area = ensureEnum(args.area ?? settings.image.area, IMAGE_AREAS, '分辨率（area）', settings.image.area)
+    const n = ensureInteger(args.n ?? settings.image.n, 1, 10, '张数', settings.image.n)
+    const format = ensureEnum(args.format ?? settings.image.format, IMAGE_FORMATS, '格式', settings.image.format)
+    const task = this.newTask(sessionId, 'image', {
+      status: 'generating',
+      model,
+      prompt,
+      params: {
+        mode: 'edit',
+        aspectRatio: ratio,
+        area,
+        n,
+        format,
+        enhance: true,
+        sourceRefs: rawRefs,
+        predicted: imagePixels(area, ratio),
+      },
+    })
+    this.runEditTask(task, { model, prompt, rawRefs, ratio, area, n, format }).catch(() => {})
+    return task
+  }
+
+  async runEditTask(task, { model, prompt, rawRefs, ratio, area, n, format }) {
+    try {
+      const resolved = []
+      let totalBytes = Buffer.byteLength(prompt, 'utf8')
+      for (let index = 0; index < rawRefs.length; index++) {
+        const ref = await this.resolveImageRef(rawRefs[index], `参考图 ${index + 1}`)
+        totalBytes += ref.url.length
+        resolved.push(ref)
+      }
+      if (totalBytes > MAX_REQUEST_BYTES) {
+        throw new MinimaxError('参考图总大小超过 64 MiB；改用公网 URL（本地文件已压缩后仍过大）。', { code: 'REQUEST_TOO_LARGE' })
+      }
+      task.params.refs = resolved.map((ref) => ({ source: ref.source, label: ref.label, width: ref.width ?? null, height: ref.height ?? null }))
+      this.updateTask(task, { params: task.params })
+      const settings = this.settings()
+      const timeoutMs = Math.max(IMAGE_TIMEOUT_MS, Number(settings.connection.timeoutMs) || 0)
+      const payload = await this.client.call(this.ep().edits, {
+        method: 'POST',
+        body: {
+          model,
+          prompt,
+          images: resolved.map((ref) => ({ image_url: ref.url })),
+          aspect_ratio: ratio,
+          area,
+          n,
+          output_format: format,
+          response_format: 'url',
+        },
+        timeoutMs,
+        stage: 'image-edit-submit',
+      })
+      return await this.finishImages(task, payload, { model, requestedN: n, ratio, timeoutMs })
+    } catch (error) {
+      if (task.status !== 'failed') this.failTask(task, error)
+      throw error
+    }
   }
 
   async finishImages(task, payload, { model, requestedN, ratio, timeoutMs, signal }) {
