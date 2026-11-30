@@ -426,6 +426,23 @@ function requestAllowed(req, origin) {
   }
 }
 
+/** Ask DSH Connection to authenticate the browser request; fail closed without it. */
+function connectionRejection(host, req) {
+  let connection
+  try {
+    connection = host.ctx?.get?.('connection') ?? host.ctx?.connection
+  } catch {
+    connection = undefined
+  }
+  if (!connection || typeof connection.requestRejection !== 'function') return 403
+  try {
+    const rejection = connection.requestRejection({ headers: req.headers })
+    return rejection === 401 || rejection === 403 ? rejection : undefined
+  } catch {
+    return 403
+  }
+}
+
 function json(res, status, value) {
   const body = Buffer.from(JSON.stringify(value), 'utf8')
   res.writeHead(status, {
@@ -661,6 +678,8 @@ export function createRouteHandler(host, { origin }) {
   return async function handler(req, res) {
     const url = new URL(req.url || '/', 'http://localhost')
     const pathname = url.pathname
+    const rejection = connectionRejection(host, req)
+    if (rejection) return json(res, rejection, { ok: false, error: '请求未通过 DSH 准入校验' })
     if (!requestAllowed(req, origin)) return json(res, 403, { ok: false, error: '拒绝跨站访问' })
     try {
       if (req.method === 'GET' && pathname.startsWith(`${ROUTE_PREFIX}/file/`)) {

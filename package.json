@@ -1,6 +1,6 @@
 {
   "name": "dsh-minimax-h3",
-  "version": "1.3.2",
+  "version": "1.3.3",
   "type": "module",
   "description": "MiniMax H3 image and video generation in a right-sidebar DeepSeek Harness workspace.",
   "repository": {
